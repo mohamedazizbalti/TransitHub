@@ -1,0 +1,533 @@
+<!-- ====================================================== -->
+<!-- WSO2 ESB API 1: BookTripAPI - Process 1 Implementation -->
+<!-- File: BookTripAPI.xml -->
+<!-- Deploy to: <WSO2_HOME>/repository/deployment/server/synapse-configs/default/api/ -->
+<!-- ====================================================== -->
+
+<api xmlns="http://ws.apache.org/ns/synapse" name="BookTripAPI" context="/book-trip">
+    <resource methods="POST" uri-template="/">
+        <inSequence>
+            <log level="custom">
+                <property name="STEP" value="🚀 START: Book Trip Process"/>
+            </log>
+
+            <!-- Extract input from request -->
+            <property name="passengerId" expression="json-eval($.passenger_id)" scope="default"/>
+            <property name="origin" expression="json-eval($.origin)" scope="default"/>
+            <property name="destination" expression="json-eval($.destination)" scope="default"/>
+
+            <log level="custom">
+                <property name="INFO" expression="fn:concat('Passenger: ', get-property('passengerId'), ' | Route: ', get-property('origin'), ' → ', get-property('destination'))"/>
+            </log>
+
+            <!-- STEP 1: Verify Passenger -->
+            <log level="custom">
+                <property name="STEP" value="STEP 1: Calling Passenger Service"/>
+            </log>
+
+            <property name="uri.var.passengerId" expression="get-property('passengerId')"/>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="GET" uri-template="http://localhost:8001/passengers/{uri.var.passengerId}"/>
+                </endpoint>
+            </call>
+
+            <property name="passenger" expression="json-eval($)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Passenger verified"/>
+                <property name="PASSENGER" expression="get-property('passenger')"/>
+            </log>
+
+            <!-- STEP 2: Check Vehicle Availability via GPS -->
+            <log level="custom">
+                <property name="STEP" value="STEP 2: Checking vehicle availability"/>
+            </log>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="GET" uri-template="http://localhost:8004/vehicles"/>
+                </endpoint>
+            </call>
+
+            <property name="vehicles" expression="json-eval($.vehicles[0])" scope="default"/>
+            <property name="selectedVehicleId" expression="json-eval($.vehicles[0].vehicle_id)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Vehicle found"/>
+                <property name="VEHICLE_ID" expression="get-property('selectedVehicleId')"/>
+            </log>
+
+            <!-- STEP 3: Process Payment -->
+            <log level="custom">
+                <property name="STEP" value="STEP 3: Processing payment"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "amount": 15.0,
+                        "method": "CARD",
+                        "passenger_id": $1
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('passengerId')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8002/payments"/>
+                </endpoint>
+            </call>
+
+            <property name="payment" expression="json-eval($)" scope="default"/>
+            <property name="paymentId" expression="json-eval($.payment_id)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Payment successful"/>
+                <property name="PAYMENT_ID" expression="get-property('paymentId')"/>
+            </log>
+
+            <!-- STEP 4: Create Booking -->
+            <log level="custom">
+                <property name="STEP" value="STEP 4: Creating booking"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "passenger_id": $1,
+                        "origin": "$2",
+                        "destination": "$3",
+                        "vehicle_id": $4
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('passengerId')"/>
+                    <arg evaluator="xml" expression="get-property('origin')"/>
+                    <arg evaluator="xml" expression="get-property('destination')"/>
+                    <arg evaluator="xml" expression="get-property('selectedVehicleId')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8003/bookings"/>
+                </endpoint>
+            </call>
+
+            <property name="booking" expression="json-eval($)" scope="default"/>
+            <property name="bookingId" expression="json-eval($.booking_id)" scope="default"/>
+            <property name="ticketQR" expression="json-eval($.ticket_qr)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Booking created"/>
+                <property name="BOOKING_ID" expression="get-property('bookingId')"/>
+            </log>
+
+            <!-- STEP 5: Send Notification to Passenger -->
+            <log level="custom">
+                <property name="STEP" value="STEP 5: Sending notification"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "passenger_id": $1,
+                        "channel": "PUSH",
+                        "title": "Booking Confirmed!",
+                        "message": "Your trip from $2 to $3 is confirmed. QR Code: $4",
+                        "priority": "HIGH"
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('passengerId')"/>
+                    <arg evaluator="xml" expression="get-property('origin')"/>
+                    <arg evaluator="xml" expression="get-property('destination')"/>
+                    <arg evaluator="xml" expression="get-property('ticketQR')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8006/notifications/send"/>
+                </endpoint>
+            </call>
+
+            <property name="notification" expression="json-eval($)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Notification sent"/>
+            </log>
+
+            <!-- STEP 6: Combine all responses -->
+            <log level="custom">
+                <property name="STEP" value="📦 Preparing final response"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "success": true,
+                        "message": "Trip booked successfully",
+                        "data": {
+                            "passenger": $1,
+                            "vehicle": $2,
+                            "payment": $3,
+                            "booking": $4,
+                            "notification": $5
+                        }
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('passenger')"/>
+                    <arg evaluator="xml" expression="get-property('vehicles')"/>
+                    <arg evaluator="xml" expression="get-property('payment')"/>
+                    <arg evaluator="xml" expression="get-property('booking')"/>
+                    <arg evaluator="xml" expression="get-property('notification')"/>
+                </args>
+            </payloadFactory>
+
+            <log level="custom">
+                <property name="STEP" value="🎉 COMPLETE: Book Trip Process"/>
+                <property name="FINAL_RESPONSE" expression="$body"/>
+            </log>
+
+            <respond/>
+        </inSequence>
+
+        <faultSequence>
+            <log level="custom">
+                <property name="ERROR" value="❌ Error in BookTrip process"/>
+                <property name="ERROR_MESSAGE" expression="get-property('ERROR_MESSAGE')"/>
+            </log>
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "success": false,
+                        "error": "Booking process failed",
+                        "message": "Please try again later"
+                    }
+                </format>
+            </payloadFactory>
+            <property name="HTTP_SC" value="500" scope="axis2"/>
+            <respond/>
+        </faultSequence>
+    </resource>
+</api>
+
+
+<!-- ====================================================== -->
+<!-- WSO2 ESB API 2: IncidentManagementAPI - Process 2 -->
+<!-- File: IncidentManagementAPI.xml -->
+<!-- ====================================================== -->
+
+<api xmlns="http://ws.apache.org/ns/synapse" name="IncidentManagementAPI" context="/incident-management">
+    <resource methods="POST" uri-template="/detect">
+        <inSequence>
+            <log level="custom">
+                <property name="STEP" value="🚨 START: Incident Detection Process"/>
+            </log>
+
+            <!-- Extract incident details -->
+            <property name="vehicleId" expression="json-eval($.vehicle_id)" scope="default"/>
+            <property name="incidentType" expression="json-eval($.incident_type)" scope="default"/>
+            <property name="description" expression="json-eval($.description)" scope="default"/>
+            <property name="severity" expression="json-eval($.severity)" scope="default"/>
+
+            <log level="custom">
+                <property name="INFO" expression="fn:concat('Vehicle: ', get-property('vehicleId'), ' | Type: ', get-property('incidentType'), ' | Severity: ', get-property('severity'))"/>
+            </log>
+
+            <!-- STEP 1: Get Vehicle Location from GPS -->
+            <log level="custom">
+                <property name="STEP" value="STEP 1: Getting vehicle location"/>
+            </log>
+
+            <property name="uri.var.vehicleId" expression="get-property('vehicleId')"/>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="GET" uri-template="http://localhost:8004/vehicles/{uri.var.vehicleId}/location"/>
+                </endpoint>
+            </call>
+
+            <property name="vehicleLocation" expression="json-eval($.location)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Vehicle location retrieved"/>
+                <property name="LOCATION" expression="get-property('vehicleLocation')"/>
+            </log>
+
+            <!-- STEP 2: Create Incident Record -->
+            <log level="custom">
+                <property name="STEP" value="STEP 2: Creating incident record"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "vehicle_id": $1,
+                        "incident_type": "$2",
+                        "description": "$3",
+                        "severity": "$4",
+                        "location": $5
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('vehicleId')"/>
+                    <arg evaluator="xml" expression="get-property('incidentType')"/>
+                    <arg evaluator="xml" expression="get-property('description')"/>
+                    <arg evaluator="xml" expression="get-property('severity')"/>
+                    <arg evaluator="xml" expression="get-property('vehicleLocation')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8005/incidents"/>
+                </endpoint>
+            </call>
+
+            <property name="incident" expression="json-eval($)" scope="default"/>
+            <property name="incidentId" expression="json-eval($.incident_id)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Incident created"/>
+                <property name="INCIDENT_ID" expression="get-property('incidentId')"/>
+            </log>
+
+            <!-- STEP 3: Identify Affected Passengers -->
+            <log level="custom">
+                <property name="STEP" value="STEP 3: Identifying affected passengers"/>
+            </log>
+
+            <!-- Mock: In real scenario, query booking service for passengers on this vehicle -->
+            <property name="affectedPassengers" value="[1, 2, 3]" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Affected passengers identified"/>
+                <property name="PASSENGERS" expression="get-property('affectedPassengers')"/>
+            </log>
+
+            <!-- STEP 4: Send Notifications to Affected Passengers -->
+            <log level="custom">
+                <property name="STEP" value="STEP 4: Notifying affected passengers"/>
+            </log>
+
+            <!-- Notify Passenger 1 -->
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "passenger_id": 1,
+                        "channel": "PUSH",
+                        "title": "⚠️ Service Alert",
+                        "message": "Incident detected on your route. Type: $1. We're working to resolve it.",
+                        "priority": "HIGH"
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('incidentType')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8006/notifications/send"/>
+                </endpoint>
+            </call>
+
+            <property name="notification1" expression="json-eval($)" scope="default"/>
+
+            <!-- Notify Passenger 2 -->
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "passenger_id": 2,
+                        "channel": "PUSH",
+                        "title": "⚠️ Service Alert",
+                        "message": "Incident detected on your route. Type: $1. We're working to resolve it.",
+                        "priority": "HIGH"
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('incidentType')"/>
+                </args>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8006/notifications/send"/>
+                </endpoint>
+            </call>
+
+            <property name="notification2" expression="json-eval($)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Passengers notified"/>
+            </log>
+
+            <!-- STEP 5: Update Incident with Affected Passengers -->
+            <log level="custom">
+                <property name="STEP" value="STEP 5: Updating incident with passenger info"/>
+            </log>
+
+            <property name="uri.var.incidentId" expression="get-property('incidentId')"/>
+
+            <payloadFactory media-type="json">
+                <format>[1, 2, 3]</format>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8005/incidents/{uri.var.incidentId}/notify"/>
+                </endpoint>
+            </call>
+
+            <property name="incidentUpdate" expression="json-eval($)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Incident updated"/>
+            </log>
+
+            <!-- STEP 6: Prepare Final Response -->
+            <log level="custom">
+                <property name="STEP" value="📦 Preparing incident management response"/>
+            </log>
+
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "success": true,
+                        "message": "Incident detected and managed successfully",
+                        "data": {
+                            "incident": $1,
+                            "vehicle_location": $2,
+                            "notifications_sent": 3,
+                            "affected_passengers": $3
+                        }
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('incident')"/>
+                    <arg evaluator="xml" expression="get-property('vehicleLocation')"/>
+                    <arg evaluator="xml" expression="get-property('affectedPassengers')"/>
+                </args>
+            </payloadFactory>
+
+            <log level="custom">
+                <property name="STEP" value="🎉 COMPLETE: Incident Management Process"/>
+                <property name="FINAL_RESPONSE" expression="$body"/>
+            </log>
+
+            <respond/>
+        </inSequence>
+
+        <faultSequence>
+            <log level="custom">
+                <property name="ERROR" value="❌ Error in Incident Management process"/>
+                <property name="ERROR_MESSAGE" expression="get-property('ERROR_MESSAGE')"/>
+            </log>
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "success": false,
+                        "error": "Incident management failed",
+                        "message": "Unable to process incident"
+                    }
+                </format>
+            </payloadFactory>
+            <property name="HTTP_SC" value="500" scope="axis2"/>
+            <respond/>
+        </faultSequence>
+    </resource>
+
+    <!-- Additional resource: Resolve Incident -->
+    <resource methods="PUT" uri-template="/resolve/{incident_id}">
+        <inSequence>
+            <log level="custom">
+                <property name="STEP" value="🔧 START: Resolve Incident Process"/>
+            </log>
+
+            <property name="incidentId" expression="get-property('uri.var.incident_id')" scope="default"/>
+            <property name="resolutionNotes" expression="json-eval($.resolution_notes)" scope="default"/>
+
+            <log level="custom">
+                <property name="INFO" expression="fn:concat('Resolving Incident: ', get-property('incidentId'))"/>
+            </log>
+
+            <!-- STEP 1: Update Incident Status -->
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "status": "RESOLVED",
+                        "resolution_notes": "$1"
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('resolutionNotes')"/>
+                </args>
+            </payloadFactory>
+
+            <property name="uri.var.incidentId" expression="get-property('incidentId')"/>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="PUT" uri-template="http://localhost:8005/incidents/{uri.var.incidentId}"/>
+                </endpoint>
+            </call>
+
+            <property name="resolvedIncident" expression="json-eval($)" scope="default"/>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Incident marked as resolved"/>
+            </log>
+
+            <!-- STEP 2: Notify passengers that service is restored -->
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "passenger_id": 1,
+                        "channel": "PUSH",
+                        "title": "✅ Service Restored",
+                        "message": "The incident has been resolved. Service is now operating normally.",
+                        "priority": "NORMAL"
+                    }
+                </format>
+            </payloadFactory>
+
+            <call blocking="true">
+                <endpoint>
+                    <http method="POST" uri-template="http://localhost:8006/notifications/send"/>
+                </endpoint>
+            </call>
+
+            <log level="custom">
+                <property name="STEP" value="✅ Resolution notification sent"/>
+            </log>
+
+            <!-- Final Response -->
+            <payloadFactory media-type="json">
+                <format>
+                    {
+                        "success": true,
+                        "message": "Incident resolved successfully",
+                        "incident": $1
+                    }
+                </format>
+                <args>
+                    <arg evaluator="xml" expression="get-property('resolvedIncident')"/>
+                </args>
+            </payloadFactory>
+
+            <log level="custom">
+                <property name="STEP" value="🎉 COMPLETE: Incident Resolution"/>
+            </log>
+
+            <respond/>
+        </inSequence>
+    </resource>
+</api>
